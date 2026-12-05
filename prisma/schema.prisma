@@ -1,0 +1,295 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CLIENTE
+  FUNCIONARIO
+  ADMIN
+}
+
+model Usuario {
+  id                 Int                  @id @default(autoincrement())
+  name               String               @map("nome") @db.VarChar(255)
+  email              String               @unique @db.VarChar(255)
+  firebaseUid        String?              @unique @map("firebase_uid") @db.VarChar(128)
+  role               UserRole             @default(CLIENTE)
+  active             Boolean              @default(true)
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  auditLogs          AuditLog[]           @relation("AuditActor")
+  deviceTokens       DeviceToken[]
+  notificationOutbox NotificationOutbox[]
+  orders             CinemaOrder[]
+  refreshTokens      RefreshToken[]
+  reservations       Reservation[]
+  validatedTickets   Ticket[]             @relation("TicketValidator")
+
+  @@map("usuarios")
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  actorUserId Int?     @map("actor_user_id")
+  action      String   @db.VarChar(100)
+  entityType  String   @map("entity_type") @db.VarChar(80)
+  entityId    String?  @map("entity_id") @db.VarChar(64)
+  metadata    Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor       Usuario? @relation("AuditActor", fields: [actorUserId], references: [id])
+
+  @@index([createdAt, action])
+  @@map("audit_logs")
+}
+
+model DeviceToken {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  token     String   @unique
+  platform  String?  @db.VarChar(20)
+  active    Boolean  @default(true)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user      Usuario  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("device_tokens")
+}
+
+model Genre {
+  id          Int          @id @default(autoincrement())
+  name        String       @unique @db.VarChar(60)
+  movieGenres MovieGenre[]
+
+  @@map("genres")
+}
+
+model MovieGenre {
+  movieId Int   @map("movie_id")
+  genreId Int   @map("genre_id")
+  movie   Movie @relation(fields: [movieId], references: [id], onDelete: Cascade)
+  genre   Genre @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([movieId, genreId])
+  @@map("movie_genres")
+}
+
+model Movie {
+  id              Int             @id @default(autoincrement())
+  title           String          @db.VarChar(180)
+  durationMinutes Int             @map("duration_minutes")
+  ageRating       String          @map("age_rating") @db.VarChar(10)
+  active          Boolean         @default(true)
+  poster          String?         @map("poster_url")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  genres          MovieGenre[]
+  sessions        CinemaSession[]
+
+  @@index([title])
+  @@map("movies")
+}
+
+model NotificationOutbox {
+  id            Int       @id @default(autoincrement())
+  userId        Int?      @map("user_id")
+  eventType     String    @map("event_type") @db.VarChar(80)
+  payload       Json
+  status        String    @default("PENDING") @db.VarChar(20)
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(6)
+  lastError     String?   @map("last_error")
+  lockedUntil   DateTime? @map("locked_until") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user          Usuario?  @relation(fields: [userId], references: [id])
+
+  @@index([status, nextAttemptAt])
+  @@map("notification_outbox")
+}
+
+model CinemaOrder {
+  id            Int               @id @default(autoincrement())
+  userId        Int               @map("user_id")
+  reservationId Int               @unique @map("reservation_id")
+  totalAmount   Decimal           @map("total_amount") @db.Decimal(10, 2)
+  status        CinemaOrderStatus @default(PENDENTE)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  reservation   Reservation       @relation(fields: [reservationId], references: [id])
+  user          Usuario           @relation(fields: [userId], references: [id])
+  payments      Payment[]
+  tickets       Ticket[]
+
+  @@map("orders")
+}
+
+model Payment {
+  id             Int           @id @default(autoincrement())
+  orderId        Int           @map("order_id")
+  amount         Decimal       @db.Decimal(10, 2)
+  method         String        @db.VarChar(30)
+  status         PaymentStatus @default(PENDENTE)
+  transactionId  String?       @unique @map("transaction_id") @db.VarChar(100)
+  idempotencyKey String        @unique @map("idempotency_key") @db.VarChar(100)
+  attemptNumber  Int           @map("attempt_number")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  order          CinemaOrder   @relation(fields: [orderId], references: [id])
+
+  @@map("payments")
+}
+
+model RefreshToken {
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  tokenHash String    @map("token_hash") @db.VarChar(255)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      Usuario   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Reservation {
+  id           Int               @id @default(autoincrement())
+  userId       Int               @map("user_id")
+  status       ReservationStatus @default(ATIVA)
+  expiresAt    DateTime          @map("expires_at") @db.Timestamptz(6)
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime          @map("updated_at") @db.Timestamptz(6)
+  order        CinemaOrder?
+  user         Usuario           @relation(fields: [userId], references: [id])
+  sessionSeats SessionSeat[]
+
+  @@index([status, expiresAt])
+  @@map("reservations")
+}
+
+model Room {
+  id                    Int             @id @default(autoincrement())
+  name                  String          @unique @db.VarChar(80)
+  capacity              Int
+  cleaningBufferMinutes Int             @default(20) @map("cleaning_buffer_minutes")
+  active                Boolean         @default(true)
+  createdAt             DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  seats                 Seat[]
+  sessions              CinemaSession[]
+
+  @@map("rooms")
+}
+
+model Seat {
+  id           Int           @id @default(autoincrement())
+  roomId       Int           @map("room_id")
+  rowLabel     String        @map("row_label") @db.VarChar(5)
+  seatNumber   Int           @map("seat_number")
+  seatType     SeatType      @default(PADRAO) @map("seat_type")
+  active       Boolean       @default(true)
+  room         Room          @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sessionSeats SessionSeat[]
+
+  @@unique([roomId, rowLabel, seatNumber])
+  @@map("seats")
+}
+
+model SessionSeat {
+  id            Int               @id @default(autoincrement())
+  sessionId     Int               @map("session_id")
+  seatId        Int               @map("seat_id")
+  status        SessionSeatStatus @default(DISPONIVEL)
+  reservationId Int?              @map("reservation_id")
+  heldUntil     DateTime?         @map("held_until") @db.Timestamptz(6)
+  price         Decimal           @db.Decimal(10, 2)
+  reservation   Reservation?      @relation(fields: [reservationId], references: [id])
+  seat          Seat              @relation(fields: [seatId], references: [id])
+  session       CinemaSession     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  ticket        Ticket?
+
+  @@unique([sessionId, seatId])
+  @@index([reservationId, status])
+  @@map("session_seats")
+}
+
+model CinemaSession {
+  id           Int                 @id @default(autoincrement())
+  movieId      Int                 @map("movie_id")
+  roomId       Int                 @map("room_id")
+  startAt      DateTime            @map("start_at") @db.Timestamptz(6)
+  endAt        DateTime            @map("end_at") @db.Timestamptz(6)
+  validUntil   DateTime            @map("valid_until") @db.Timestamptz(6)
+  basePrice    Decimal             @map("base_price") @db.Decimal(10, 2)
+  status       CinemaSessionStatus @default(AGENDADA)
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  sessionSeats SessionSeat[]
+  movie        Movie               @relation(fields: [movieId], references: [id])
+  room         Room                @relation(fields: [roomId], references: [id])
+
+  @@index([startAt, status])
+  @@map("sessions")
+}
+
+model Ticket {
+  id            Int          @id @default(autoincrement())
+  legacyId      String?      @map("legacy_id") @db.Uuid
+  orderId       Int          @map("order_id")
+  sessionSeatId Int          @unique @map("session_seat_id")
+  codeHash      String       @unique @map("code_hash") @db.VarChar(255)
+  status        TicketStatus @default(VALIDO)
+  pricePaid     Decimal      @map("price_paid") @db.Decimal(10, 2)
+  issuedAt      DateTime     @default(now()) @map("issued_at") @db.Timestamptz(6)
+  validatedAt   DateTime?    @map("validated_at") @db.Timestamptz(6)
+  validatedBy   Int?         @map("validated_by")
+  order         CinemaOrder  @relation(fields: [orderId], references: [id])
+  sessionSeat   SessionSeat  @relation(fields: [sessionSeatId], references: [id])
+  validator     Usuario?     @relation("TicketValidator", fields: [validatedBy], references: [id])
+
+  @@map("tickets")
+}
+
+enum CinemaOrderStatus {
+  PENDENTE
+  PAGO
+  CANCELADO
+}
+
+enum CinemaSessionStatus {
+  AGENDADA
+  EM_ANDAMENTO
+  FINALIZADA
+  CANCELADA
+}
+
+enum PaymentStatus {
+  PENDENTE
+  APROVADO
+  RECUSADO
+}
+
+enum ReservationStatus {
+  ATIVA
+  CONFIRMADA
+  EXPIRADA
+  CANCELADA
+}
+
+enum SeatType {
+  PADRAO
+  PREFERENCIAL
+  ESPECIAL
+  ACESSIVEL
+}
+
+enum SessionSeatStatus {
+  DISPONIVEL
+  RESERVADO
+  VENDIDO
+  BLOQUEADO
+}
+
+enum TicketStatus {
+  VALIDO
+  UTILIZADO
+  CANCELADO
+}
