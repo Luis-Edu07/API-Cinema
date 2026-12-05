@@ -1,5 +1,2 @@
 .env
 /node_modules
-/tests
-script_banco.sql
-THUNDERCLIENT.md
